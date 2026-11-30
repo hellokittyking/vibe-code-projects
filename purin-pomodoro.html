@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Purin Pomodoro</title>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#FFF4D6; --card:#FFFBEA; --ink:#5A3A22; --soft:#8A6A4F; --butter:#F8DF8C;
+  --red:#8E2B2B; --line:#E9D6A0;
+  box-sizing:border-box; padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){--bg:#2E2218; --card:#3B2C20; --ink:#FBEBC2; --soft:#CDB18A; --line:#5A4330;}
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px);height:100%}
+*{box-sizing:border-box}
+body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font-family:"Fredoka","Trebuchet MS",system-ui,sans-serif;display:flex;justify-content:center;align-items:center;padding:16px}
+main{width:100%;max-width:420px;background:var(--card);border:3px solid var(--ink);border-radius:36px;padding:22px 22px 26px;text-align:center;box-shadow:0 8px 0 var(--ink)}
+.tabs{display:flex;gap:6px;background:var(--bg);border:2px solid var(--line);border-radius:999px;padding:4px}
+.tabs button{flex:1;font:inherit;font-size:.9rem;font-weight:500;border:0;background:none;color:var(--soft);padding:8px 4px;border-radius:999px;cursor:pointer}
+.tabs button[aria-pressed="true"]{background:var(--ink);color:var(--card)}
+#stage{height:230px;margin:14px 0 4px;display:flex;justify-content:center;align-items:flex-end}
+#stage svg,#stage img{height:100%;width:auto;max-width:100%;overflow:visible}
+#stage.focus{animation:bob 2.4s ease-in-out infinite}
+#stage.break{animation:sway 3.2s ease-in-out infinite;transform-origin:50% 100%}
+#stage.sleep{animation:breathe 4s ease-in-out infinite;transform-origin:50% 100%}
+#stage.done{animation:hop .7s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-6px)}}
+@keyframes sway{50%{transform:rotate(3deg)}0%,100%{transform:rotate(-3deg)}}
+@keyframes breathe{50%{transform:scale(1.03,.98)}}
+@keyframes hop{50%{transform:translateY(-18px)}}
+.zz{animation:float 2.5s ease-in infinite}
+@keyframes float{0%{opacity:0;transform:translate(0,6px)}40%{opacity:1}100%{opacity:0;transform:translate(8px,-14px)}}
+#time{font-size:4.6rem;font-weight:600;letter-spacing:.02em;line-height:1;font-variant-numeric:tabular-nums}
+#msg{min-height:1.5em;margin:8px 0 16px;color:var(--soft)}
+.row{display:flex;gap:10px;justify-content:center}
+.row button{font:inherit;font-weight:500;font-size:1.05rem;border:2px solid var(--ink);border-radius:999px;padding:11px 24px;cursor:pointer;background:var(--card);color:var(--ink)}
+#go{background:var(--red);color:#FFF4D6;min-width:130px;box-shadow:0 4px 0 var(--ink)}
+#go:active{transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
+.dots{display:flex;justify-content:center;gap:8px;margin-top:18px;align-items:center;color:var(--soft);font-size:.9rem}
+.dots i{width:14px;height:14px;border-radius:50%;border:2px solid var(--ink);background:none}
+.dots i.on{background:var(--butter)}
+button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){#stage,.zz{animation:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <div class="tabs" role="group" aria-label="Timer mode">
+    <button data-m="focus" aria-pressed="true">Focus</button>
+    <button data-m="short" aria-pressed="false">Short break</button>
+    <button data-m="long" aria-pressed="false">Long break</button>
+  </div>
+  <div id="stage" class="idle" aria-hidden="true"></div>
+  <div id="time" role="timer" aria-live="off">25:00</div>
+  <div id="msg"></div>
+  <div class="row">
+    <button id="go">Start</button>
+    <button id="skip">Skip</button>
+    <button id="reset">Reset</button>
+  </div>
+  <div class="dots"><span>Rounds</span><i></i><i></i><i></i><i></i></div>
+</main>
+
+<script>
+// Drop your GoodNotes PNGs in here (as data URIs or paths) to replace the placeholder Purin.
+var ART = { idle:"", focus:"", break:"", sleep:"", done:"" };
+
+var MODES = { focus:{min:25,label:"Focus"}, short:{min:5,label:"Short break"}, long:{min:15,label:"Long break"} };
+var MSGS = {
+  idle:["Ready when you are.","Purin is waiting with you."],
+  focus:["Purin is cheering you on.","One thing at a time.","Almost there, keep going."],
+  break:["Pudding time. Stretch a little.","Sip some water.","You earned this."],
+  sleep:["Shh, Purin is napping.","Rest your eyes."],
+  done:["Great job! Time’s up.","You did it!"]
+};
+var mode = "focus", left = 25*60, running = false, timer = null, endAt = 0, rounds = 0, state = "idle", doneT = null;
+var $ = function(s){return document.querySelector(s)};
+var stage = $("#stage");
+
+function pick(k){var a=MSGS[k];return a[Math.floor(Math.random()*a.length)]}
+
+function purin(s){
+  var B="#5A3A22", Y="#F8DF8B", R="#8E2B2B";
+  var eyes="", mouth="", extra="", armsUp = s==="done";
+  var happy='<path d="M70 98q7-9 14 0M116 98q7-9 14 0" stroke="'+B+'" stroke-width="3.5" fill="none" stroke-linecap="round"/>';
+  if(s==="focus") eyes='<circle cx="77" cy="98" r="4.5" fill="'+B+'"/><circle cx="123" cy="98" r="4.5" fill="'+B+'"/><path d="M68 87l16 3M132 87l-16 3" stroke="'+B+'" stroke-width="3" stroke-linecap="round"/>';
+  else if(s==="break"||s==="done") eyes=happy;
+  else if(s==="sleep") eyes='<path d="M70 97q7 7 14 0M116 97q7 7 14 0" stroke="'+B+'" stroke-width="3.5" fill="none" stroke-linecap="round"/>';
+  else eyes='<circle cx="77" cy="98" r="4.5" fill="'+B+'"/><circle cx="123" cy="98" r="4.5" fill="'+B+'"/>';
+  if(s==="done") mouth='<path d="M90 117q10 16 20 0z" fill="'+R+'" stroke="'+B+'" stroke-width="2.5" stroke-linejoin="round"/>';
+  else if(s==="sleep") mouth='<ellipse cx="100" cy="119" rx="3.5" ry="4" fill="'+B+'"/>';
+  else if(s==="break") mouth='<path d="M91 117q9 9 18 0" stroke="'+B+'" stroke-width="3" fill="none" stroke-linecap="round"/>';
+  else mouth='<path d="M93 118q7 5 14 0" stroke="'+B+'" stroke-width="3" fill="none" stroke-linecap="round"/>';
+  if(s==="focus") extra='<rect x="138" y="128" width="9" height="46" rx="3" fill="'+R+'" transform="rotate(25 142 150)"/><path d="M149 124l-6 8-5-5z" fill="'+B+'"/>';
+  if(s==="break") extra='<path d="M132 150h34l-5 28h-24z" fill="#FFF4D6" stroke="'+B+'" stroke-width="3" stroke-linejoin="round"/><path d="M134 150q16-16 32 0z" fill="#E8B64C" stroke="'+B+'" stroke-width="3" stroke-linejoin="round"/><circle cx="150" cy="138" r="4" fill="'+R+'"/>';
+  if(s==="sleep") extra='<g fill="'+B+'" font-family="Fredoka,sans-serif" font-weight="600"><text class="zz" x="150" y="50" font-size="22">Z</text><text class="zz" style="animation-delay:.8s" x="168" y="32" font-size="16">z</text></g>';
+  if(s==="done") extra='<g fill="'+R+'"><path d="M30 40l3 8 8 3-8 3-3 8-3-8-8-3 8-3z"/><path d="M170 52l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/><path d="M52 12l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#E8B64C"/></g>';
+  var arms = armsUp
+    ? '<ellipse cx="52" cy="128" rx="11" ry="20" transform="rotate(-35 52 128)" fill="'+Y+'" stroke="'+B+'" stroke-width="3"/><ellipse cx="148" cy="128" rx="11" ry="20" transform="rotate(35 148 128)" fill="'+Y+'" stroke="'+B+'" stroke-width="3"/>'
+    : '<ellipse cx="62" cy="152" rx="11" ry="18" transform="rotate(12 62 152)" fill="'+Y+'" stroke="'+B+'" stroke-width="3"/><ellipse cx="138" cy="152" rx="11" ry="18" transform="rotate(-12 138 152)" fill="'+Y+'" stroke="'+B+'" stroke-width="3"/>';
+  return '<svg viewBox="0 0 200 190" xmlns="http://www.w3.org/2000/svg">'
+   +'<ellipse cx="100" cy="150" rx="44" ry="34" fill="'+Y+'" stroke="'+B+'" stroke-width="3"/>'
+   +'<ellipse cx="82" cy="182" rx="15" ry="7" fill="'+Y+'" stroke="'+B+'" stroke-width="3"/><ellipse cx="118" cy="182" rx="15" ry="7" fill="'+Y+'" stroke="'+B+'" stroke-width="3"/>'
+   + arms
+   +'<ellipse cx="38" cy="100" rx="14" ry="34" transform="rotate(14 38 100)" fill="'+B+'"/><ellipse cx="162" cy="100" rx="14" ry="34" transform="rotate(-14 162 100)" fill="'+B+'"/>'
+   +'<ellipse cx="100" cy="92" rx="62" ry="50" fill="'+Y+'" stroke="'+B+'" stroke-width="3"/>'
+   +'<ellipse cx="108" cy="52" rx="42" ry="17" transform="rotate(-6 108 52)" fill="'+B+'"/><circle cx="116" cy="34" r="5" fill="'+B+'"/>'
+   + eyes
+   +'<circle cx="62" cy="114" r="8" fill="'+R+'" opacity=".25"/><circle cx="138" cy="114" r="8" fill="'+R+'" opacity=".25"/>'
+   +'<ellipse cx="100" cy="109" rx="6" ry="4.5" fill="'+B+'"/>'
+   + mouth + extra + '</svg>';
+}
+
+function setState(s){
+  state = s;
+  var cls = s==="idle"?"idle":s;
+  stage.className = cls;
+  stage.innerHTML = ART[s] ? '<img alt="" src="'+ART[s]+'">' : purin(s);
+  $("#msg").textContent = pick(s);
+}
+function fmt(t){var m=Math.floor(t/60),s=t%60;return (m<10?"0":"")+m+":"+(s<10?"0":"")+s}
+function paint(){
+  $("#time").textContent = fmt(left);
+  document.title = (running? fmt(left)+" · ":"") + "Purin Pomodoro";
+  var d=document.querySelectorAll(".dots i");
+  for(var i=0;i<d.length;i++) d[i].className = i < (rounds%4===0 && rounds>0 && mode!=="focus" ? 4 : rounds%4) ? "on":"";
+}
+function restState(){ return mode==="focus" ? "focus" : mode==="short" ? "break" : "sleep"; }
+function setMode(m){
+  mode=m; stop(); left=MODES[m].min*60;
+  var b=document.querySelectorAll(".tabs button");
+  for(var i=0;i<b.length;i++) b[i].setAttribute("aria-pressed", b[i].dataset.m===m);
+  $("#go").textContent="Start"; setState("idle"); paint();
+}
+function stop(){ running=false; clearInterval(timer); clearTimeout(doneT); }
+function start(){
+  if(running) return;
+  running=true; endAt=Date.now()+left*1000;
+  $("#go").textContent="Pause"; setState(restState());
+  timer=setInterval(tick,250); unlockAudio();
+}
+function pause(){ stop(); $("#go").textContent="Resume"; setState("idle"); paint(); }
+function tick(){
+  left=Math.max(0,Math.round((endAt-Date.now())/1000)); paint();
+  if(left<=0) finish();
+}
+function finish(){
+  var was=mode; stop(); chime();
+  if(was==="focus") rounds++;
+  setState("done"); $("#go").textContent="Start";
+  var next = was==="focus" ? (rounds%4===0 ? "long" : "short") : "focus";
+  doneT=setTimeout(function(){ setMode(next); }, 4500);
+  paint();
+}
+var ac=null;
+function unlockAudio(){ try{ ac = ac || new (window.AudioContext||window.webkitAudioContext)(); if(ac.state==="suspended") ac.resume(); }catch(e){} }
+function chime(){
+  try{
+    unlockAudio(); if(!ac) return;
+    [659,784,988,1319].forEach(function(f,i){
+      var o=ac.createOscillator(), g=ac.createGain(), t=ac.currentTime+i*.18;
+      o.type="sine"; o.frequency.value=f; o.connect(g); g.connect(ac.destination);
+      g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(.25,t+.02); g.gain.exponentialRampToValueAtTime(.001,t+.6);
+      o.start(t); o.stop(t+.65);
+    });
+  }catch(e){}
+}
+
+$("#go").onclick=function(){ running?pause():start(); };
+$("#reset").onclick=function(){ setMode(mode); };
+$("#skip").onclick=function(){ var n = mode==="focus" ? (((rounds+1)%4===0)?"long":"short") : "focus"; if(mode==="focus") rounds++; setMode(n); };
+document.querySelectorAll(".tabs button").forEach(function(b){ b.onclick=function(){ setMode(b.dataset.m); }; });
+
+setMode("focus");
+</script>
+</body>
+</html>
